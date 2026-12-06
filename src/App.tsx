@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 
 import Header from './components/Header'
 import Sidebar from './components/Sidebar'
@@ -6,18 +6,14 @@ import Board from './components/Board'
 import GoalsCalendar from './components/GoalsCalendar'
 import FocusTimer from './components/FocusTimer'
 import Analytics from './components/Analytics'
+import { userRepository } from './services/repositories'
 
 import CustomCursor from './components/CustomCursor';
 
 const App = () => {
-  const [username, setUsername] = useState("User");
+  const [username] = useState(() => userRepository.getUsername());
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [activeTab, setActiveTab] = useState("Board");
-
-  useEffect(() => {
-    const storedname = localStorage.getItem("username");
-    if (storedname) setUsername(storedname);
-  }, []);
 
   return (
     // Fixed: h-screen and overflow-hidden prevent the whole page from scrolling

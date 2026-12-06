@@ -287,6 +287,18 @@ const TaskCard = ({ task, deleteTask, toggleChecklist, addSubtask, isOverlay, is
                   : `${Math.floor(timeInStatus / 60000)}m active`
                 }
               </div>
+            ) : task.status === 'done' ? (
+              (() => {
+                const completedTs = task.completedAt ?? task.statusChangedAt ?? task.createdAt;
+                const elapsed = Math.max(0, now - completedTs);
+                const hrs = Math.floor(elapsed / 3600000);
+                return (
+                  <div className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/[0.04] text-zinc-500 border border-white/[0.05] text-[8px] font-medium">
+                    <Clock size={8} />
+                    {hrs > 0 ? `${hrs}h ago` : `${Math.floor(elapsed / 60000)}m ago`}
+                  </div>
+                );
+              })()
             ) : (
               <div className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/[0.04] text-zinc-500 border border-white/[0.05] text-[8px] font-medium">
                 <Clock size={8} />

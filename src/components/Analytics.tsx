@@ -1,28 +1,9 @@
-import { useMemo } from 'react';
 import { motion } from 'framer-motion';
 import { Flame, Target, CheckSquare, Clock, TrendingUp, Zap, Coffee, BarChart2, Calendar } from 'lucide-react';
 import { cn } from '../lib/utils';
-import type { Task } from '../type/task';
+import { DAILY_FOCUS_GOAL_SECONDS, useAnalytics } from '../hooks/useAnalytics';
 
-type Session = {
-    id: string;
-    type: string;
-    startTime: number;
-    duration: number;
-    completed: boolean;
-};
-
-const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const HOUR_GOAL = 4 * 3600; // 4 hours daily
-
-function getLast7Days(): { label: string; date: Date; ts: number }[] {
-    return Array.from({ length: 7 }, (_, i) => {
-        const d = new Date();
-        d.setDate(d.getDate() - (6 - i));
-        d.setHours(0, 0, 0, 0);
-        return { label: DAY_LABELS[d.getDay()], date: d, ts: d.getTime() };
-    });
-}
+const HOUR_GOAL = DAILY_FOCUS_GOAL_SECONDS;
 
 const StatCard = ({ icon: Icon, label, value, sub, color }: {
     icon: typeof Flame; label: string; value: string; sub?: string; color: string;
@@ -44,60 +25,27 @@ const StatCard = ({ icon: Icon, label, value, sub, color }: {
 );
 
 const Analytics = () => {
-    const sessions: Session[] = useMemo(() => {
-        try { return JSON.parse(localStorage.getItem('focus-sessions') || '[]'); } catch { return []; }
-    }, []);
-
-    const tasks: Task[] = useMemo(() => {
-        try { return JSON.parse(localStorage.getItem('kanban-tasks') || '[]'); } catch { return []; }
-    }, []);
-
-    const days = getLast7Days();
-    const todayStart = days[6].ts;
-
-    /* ── Per-day focus seconds ── */
-    const dailyFocus = useMemo(() => days.map(({ ts }) => {
-        const next = ts + 86400000;
-        return sessions
-            .filter(s => s.startTime >= ts && s.startTime < next && (s.type === 'pomodoro' || s.type === 'custom' || s.type === 'stopwatch'))
-            .reduce((a, c) => a + c.duration, 0);
-    }), [sessions, days]);
-
-    const maxDaily = Math.max(...dailyFocus, 1);
-    const todayFocus = dailyFocus[6];
-    const weekTotal = dailyFocus.reduce((a, b) => a + b, 0);
-
-    /* ── Session type breakdown (today) ── */
-    const todaySessions = sessions.filter(s => s.startTime >= todayStart);
-    const pomodoroCount = sessions.filter(s => s.type === 'pomodoro' && s.completed).length;
-    const breakCount = sessions.filter(s => (s.type === 'shortBreak' || s.type === 'longBreak') && s.completed).length;
-
-    /* ── Tasks analytics ── */
-    const done = tasks.filter(t => t.status === 'done').length;
-    const doing = tasks.filter(t => t.status === 'doing').length;
-    const todo = tasks.filter(t => t.status === 'todo').length;
-    const total = tasks.length;
-    const completionRate = total > 0 ? Math.round((done / total) * 100) : 0;
-
-    /* ── Average focus per session ── */
-    const focusSessions = sessions.filter(s => s.type === 'pomodoro' || s.type === 'custom');
-    const avgSession = focusSessions.length > 0
-        ? Math.round(focusSessions.reduce((a, c) => a + c.duration, 0) / focusSessions.length / 60)
-        : 0;
-
-    /* ── Urgency distribution ── */
-    const urgencyBuckets = [5, 4, 3, 1].map(u => ({
-        label: u === 5 ? 'Critical' : u === 4 ? 'High' : u === 3 ? 'Medium' : 'Low',
-        count: tasks.filter(t => t.urgency === u || (u === 1 && t.urgency < 3)).length,
-        color: u === 5 ? 'bg-red-500' : u === 4 ? 'bg-orange-500' : u === 3 ? 'bg-amber-500' : 'bg-zinc-600',
-        text: u === 5 ? 'text-red-400' : u === 4 ? 'text-orange-400' : u === 3 ? 'text-amber-500' : 'text-zinc-500',
-    }));
-
-    /* ── Streak ── */
-    let streak = 0;
-    for (let i = 6; i >= 0; i--) {
-        if (dailyFocus[i] >= 1800) streak++; else break;
-    }
+    const {
+        days,
+        todayStart,
+        dailyFocus,
+        maxDaily,
+        todayFocus,
+        weekTotal,
+        todaySessions,
+        pomodoroCount,
+        breakCount,
+        done,
+        archivedDone,
+        doing,
+        todo,
+        total,
+        completionRate,
+        focusSessions,
+        avgSession,
+        urgencyBuckets,
+        streak,
+    } = useAnalytics();
 
     const fmtTime = (secs: number) => {
         const h = Math.floor(secs / 3600);
@@ -274,7 +222,7 @@ const Analytics = () => {
                                     </div>
                                     <div className="flex flex-col gap-2 flex-1">
                                         {[
-                                            { label: 'Done', count: done, color: 'bg-emerald-500' },
+                                            { label: archivedDone > 0 ? `Done (${archivedDone} archived)` : 'Done', count: done, color: 'bg-emerald-500' },
                                             { label: 'In Orbit', count: doing, color: 'bg-orange-500' },
                                             { label: 'Backlog', count: todo, color: 'bg-zinc-600' },
                                         ].map(s => (

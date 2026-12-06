@@ -1,62 +1,33 @@
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useMemo } from 'react'
 import BoardHeader from './BoardHeader'
 import Column from './Column'
-import { DndContext, DragOverlay, defaultDropAnimationSideEffects, MouseSensor, TouchSensor, useSensor, useSensors } from "@dnd-kit/core";
+import { DndContext, DragOverlay, defaultDropAnimationSideEffects, MouseSensor, TouchSensor, useSensor, useSensors, type DragEndEvent, type DragStartEvent } from "@dnd-kit/core";
 import { AnimatePresence, motion } from "framer-motion";
 import TaskCard from './TaskCard';
-import { Search, SlidersHorizontal, Maximize2, Minimize2, Undo2, X, CheckSquare, Clock, AlertCircle, TrendingUp } from 'lucide-react';
+import { Search, SlidersHorizontal, Maximize2, Minimize2, Undo2, X, CheckSquare, Clock, AlertCircle, TrendingUp, Archive, RotateCcw, Trash2 } from 'lucide-react';
 import { cn } from '../lib/utils';
-import type { Task } from '../type/task';
+import type { Task } from '../types/task';
 import TaskDetailsModal from './TaskDetailsModal';
+import { useTasks } from '../hooks/useTasks';
 
 const Board = () => {
-    const [tasks, setTasks] = useState<Task[]>(() => {
-        try {
-            const savedTasks = localStorage.getItem("kanban-tasks");
-            if (savedTasks) {
-                return JSON.parse(savedTasks);
-            }
-        } catch (error) {
-            console.error("Error parsing tasks from localStorage:", error);
-        }
-
-        const now = Date.now();
-        return [
-            {
-                id: "1",
-                title: "Refactor to Glassmorphism",
-                status: "doing",
-                urgency: 5,
-                impact: 5,
-                createdAt: now - 86400000,
-                statusChangedAt: now - 3600000,
-                checklists: [
-                    { id: "c1", text: "Choose color palette", completed: true },
-                    { id: "c2", text: "Apply blur filters", completed: false }
-                ]
-            },
-            {
-                id: "2",
-                title: "Implement Focus Mode",
-                status: "todo",
-                urgency: 4,
-                impact: 4,
-                createdAt: now,
-                statusChangedAt: now,
-                checklists: []
-            },
-            {
-                id: "3",
-                title: "Add AI Sub-tasks",
-                status: "todo",
-                urgency: 3,
-                impact: 5,
-                createdAt: now,
-                statusChangedAt: now,
-                checklists: []
-            }
-        ];
-    });
+    const {
+        activeTasks,
+        archivedTasks,
+        deletedTask,
+        addTask,
+        updateTask,
+        deleteTask,
+        undoDelete,
+        dismissUndo,
+        toggleChecklist,
+        addSubtask,
+        moveTask,
+        pushAllTasks,
+        clearDoneTasks,
+        restoreTask,
+        permanentlyDeleteTask,
+    } = useTasks({ enableMidnightArchive: true });
 
     const [activeId, setActiveId] = useState<string | null>(null);
     const [isFocusMode, setIsFocusMode] = useState(false);
@@ -66,10 +37,7 @@ const Board = () => {
     const [selectedTask, setSelectedTask] = useState<Task | null>(null);
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [focusExpandedId, setFocusExpandedId] = useState<string | null>(null);
-
-    // Undo delete state
-    const [deletedTask, setDeletedTask] = useState<Task | null>(null);
-    const [undoTimer, setUndoTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
+    const [isArchiveOpen, setIsArchiveOpen] = useState(false);
 
     const sensors = useSensors(
         useSensor(MouseSensor, {
@@ -85,53 +53,14 @@ const Board = () => {
         })
     );
 
-    useEffect(() => {
-        localStorage.setItem("kanban-tasks", JSON.stringify(tasks));
-    }, [tasks]);
-
-    // ── Auto-reset: clear 'done' tasks at midnight ──────────────────────────
-    useEffect(() => {
-        const RESET_KEY = "kanban-last-reset";
-
-        const clearDone = () => {
-            const today = new Date().toDateString();
-            const lastReset = localStorage.getItem(RESET_KEY);
-            if (lastReset !== today) {
-                setTasks(prev => prev.filter(t => t.status !== 'done'));
-                localStorage.setItem(RESET_KEY, today);
-            }
-        };
-
-        // Check immediately on mount (handles missed midnights while app was closed)
-        clearDone();
-
-        // Schedule the next midnight fire
-        const scheduleMidnight = () => {
-            const now = new Date();
-            const nextMidnight = new Date();
-            nextMidnight.setHours(24, 0, 0, 0);
-            const delay = nextMidnight.getTime() - now.getTime();
-
-            return setTimeout(() => {
-                setTasks(prev => prev.filter(t => t.status !== 'done'));
-                localStorage.setItem(RESET_KEY, new Date().toDateString());
-                // Reschedule for the next midnight
-                scheduleMidnight();
-            }, delay);
-        };
-
-        const timeout = scheduleMidnight();
-        return () => clearTimeout(timeout);
-    }, []); // Runs once on mount
-
     const filteredTasks = useMemo(() => {
-        return tasks.filter(task => {
+        return activeTasks.filter(task => {
             const matchesSearch = task.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
                 (task.description || "").toLowerCase().includes(searchQuery.toLowerCase());
             const matchesFilter = filterUrgency ? task.urgency === filterUrgency : true;
             return matchesSearch && matchesFilter;
         });
-    }, [tasks, searchQuery, filterUrgency]);
+    }, [activeTasks, searchQuery, filterUrgency]);
 
     const columnTitle: { name: string; status: Task["status"] }[] = [
         { name: "Queue", status: "todo" },
@@ -139,135 +68,27 @@ const Board = () => {
         { name: "Done", status: "done" }
     ];
 
-    const addTask = (title: string, status: Task["status"] = "todo") => {
-        const now = Date.now();
-        const newTask: Task = {
-            id: now.toString(),
-            title,
-            status,
-            urgency: 3,
-            impact: 3,
-            createdAt: now,
-            statusChangedAt: now,
-            checklists: []
-        };
-        setTasks([...tasks, newTask]);
-    }
-
-    const deleteTask = useCallback((id: string) => {
-        const taskToDelete = tasks.find(t => t.id === id);
-        if (!taskToDelete) return;
-
-        // Clear any existing undo timer
-        if (undoTimer) clearTimeout(undoTimer);
-
-        // Save the deleted task for undo
-        setDeletedTask(taskToDelete);
-        setTasks(prev => prev.filter(task => task.id !== id));
-
-        // Auto-dismiss after 5 seconds
-        const timer = setTimeout(() => {
-            setDeletedTask(null);
-        }, 5000);
-        setUndoTimer(timer);
-    }, [tasks, undoTimer]);
-
-    const undoDelete = useCallback(() => {
-        if (deletedTask) {
-            setTasks(prev => [...prev, deletedTask]);
-            setDeletedTask(null);
-            if (undoTimer) clearTimeout(undoTimer);
-            setUndoTimer(null);
-        }
-    }, [deletedTask, undoTimer]);
-
-    const dismissUndo = useCallback(() => {
-        setDeletedTask(null);
-        if (undoTimer) clearTimeout(undoTimer);
-        setUndoTimer(null);
-    }, [undoTimer]);
-
-    const clearDoneTasks = useCallback(() => {
-        setTasks(prev => prev.filter(t => t.status !== 'done'));
-        localStorage.setItem("kanban-last-reset", new Date().toDateString());
-    }, []);
-
-    const updateTask = (updatedTask: Task) => {
-        setTasks(prev => prev.map(t => t.id === updatedTask.id ? updatedTask : t));
-    }
-
-    const toggleChecklist = (taskId: string, checklistId: string) => {
-        setTasks(prev => prev.map(task => {
-            if (task.id === taskId) {
-                return {
-                    ...task,
-                    checklists: (task.checklists || []).map(item =>
-                        item.id === checklistId ? { ...item, completed: !item.completed } : item
-                    )
-                };
-            }
-            return task;
-        }));
+    const handleDragStart = (event: DragStartEvent) => {
+        setActiveId(String(event.active.id));
     };
 
-    const addSubtask = (taskId: string, text: string) => {
-        setTasks(prev => prev.map(task => {
-            if (task.id === taskId) {
-                const newSubtask = {
-                    id: Date.now().toString(),
-                    text,
-                    completed: false
-                };
-                return {
-                    ...task,
-                    checklists: [...(task.checklists || []), newSubtask]
-                };
-            }
-            return task;
-        }));
-    };
-
-    const handleDragStart = (event: any) => {
-        setActiveId(event.active.id);
-    };
-
-    const handleDragEnd = (event: any) => {
+    const handleDragEnd = (event: DragEndEvent) => {
         const { active, over } = event;
 
         if (over) {
-            const taskId = active.id;
+            const taskId = String(active.id);
             const newStatus = over.id as Task["status"];
-
-            setTasks((prevTasks) =>
-                prevTasks.map((task) =>
-                    task.id === taskId
-                        ? { ...task, status: newStatus, statusChangedAt: Date.now() }
-                        : task
-                )
-            );
+            moveTask(taskId, newStatus);
         }
 
         setActiveId(null);
     };
 
-    const activeTask = tasks.find(t => t.id === activeId);
+    const activeTask = activeTasks.find(t => t.id === activeId);
 
     const openTaskDetails = (task: Task) => {
         setSelectedTask(task);
         setIsModalOpen(true);
-    };
-
-    // Push all tasks in a column to the next status
-    const pushAllTasks = (fromStatus: Task['status']) => {
-        const nextStatus: Record<Task['status'], Task['status']> = {
-            todo: 'doing',
-            doing: 'done',
-            done: 'todo', // no-op but satisfies types
-        };
-        const next = nextStatus[fromStatus];
-        setTasks(prev => prev.map(t =>
-            t.status === fromStatus ? { ...t, status: next, statusChangedAt: Date.now() } : t
-        ));
     };
 
     const UndoToast = () => (
@@ -449,9 +270,9 @@ const Board = () => {
 
     // Focus Mode: completely separate fullscreen view
     if (isFocusMode) {
-        const doingTasks = tasks.filter(t => t.status === 'doing');
-        const todoTasks = tasks.filter(t => t.status === 'todo');
-        const doneTasks = tasks.filter(t => t.status === 'done');
+        const doingTasks = activeTasks.filter(t => t.status === 'doing');
+        const todoTasks = activeTasks.filter(t => t.status === 'todo');
+        const doneTasks = activeTasks.filter(t => t.status === 'done');
 
         return (
             <motion.div
@@ -524,7 +345,7 @@ const Board = () => {
                         </div>
                     )}
 
-                    {tasks.length === 0 && (
+                    {activeTasks.length === 0 && (
                         <div className="flex flex-col items-center justify-center h-[60vh] text-white/10">
                             <p className="text-2xl font-bold tracking-tight">Nothing here yet.</p>
                         </div>
@@ -617,6 +438,20 @@ const Board = () => {
                                     </AnimatePresence>
                                 </div>
 
+                                {/* Archive */}
+                                <button
+                                    onClick={() => setIsArchiveOpen(true)}
+                                    className="flex items-center justify-center gap-2 px-4 py-2 flex-shrink-0 rounded-xl text-[10px] font-bold uppercase tracking-widest bg-white/[0.04] text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-200 border border-white/[0.08] transition-all"
+                                >
+                                    <Archive size={12} />
+                                    Archive
+                                    {archivedTasks.length > 0 && (
+                                        <span className="px-1.5 py-0.5 rounded-md bg-white/[0.08] text-[9px] text-zinc-300">
+                                            {archivedTasks.length}
+                                        </span>
+                                    )}
+                                </button>
+
                                 {/* Focus Mode */}
                                 <button
                                     onClick={() => setIsFocusMode(true)}
@@ -686,6 +521,77 @@ const Board = () => {
             </DragOverlay>
 
             <UndoToast />
+
+            <AnimatePresence>
+                {isArchiveOpen && (
+                    <motion.div
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        className="fixed inset-0 z-[500] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+                        onClick={() => setIsArchiveOpen(false)}
+                    >
+                        <motion.div
+                            initial={{ opacity: 0, scale: 0.96, y: 12 }}
+                            animate={{ opacity: 1, scale: 1, y: 0 }}
+                            exit={{ opacity: 0, scale: 0.96, y: 12 }}
+                            onClick={(e) => e.stopPropagation()}
+                            className="w-full max-w-lg bg-[#111111] border border-white/10 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[75vh]"
+                        >
+                            <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.06]">
+                                <div className="flex items-center gap-2.5">
+                                    <Archive size={15} className="text-orange-400" />
+                                    <h2 className="text-sm font-black text-zinc-100 tracking-tight">Archived Tasks</h2>
+                                    <span className="text-[10px] font-bold text-zinc-500">({archivedTasks.length})</span>
+                                </div>
+                                <button
+                                    onClick={() => setIsArchiveOpen(false)}
+                                    className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.05] transition-colors"
+                                >
+                                    <X size={15} />
+                                </button>
+                            </div>
+                            <div className="p-4 overflow-y-auto custom-scrollbar flex flex-col gap-2">
+                                {archivedTasks.length === 0 ? (
+                                    <div className="py-10 text-center text-zinc-600 text-xs font-medium">
+                                        No archived tasks yet. Completed tasks are archived at midnight or when cleared.
+                                    </div>
+                                ) : (
+                                    archivedTasks.map(task => (
+                                        <div
+                                            key={task.id}
+                                            className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white/[0.03] border border-white/[0.06]"
+                                        >
+                                            <div className="min-w-0 flex-1">
+                                                <p className="text-xs font-bold text-zinc-200 truncate">{task.title}</p>
+                                                <p className="text-[10px] text-zinc-600 mt-0.5">
+                                                    Archived {task.archivedAt ? new Date(task.archivedAt).toLocaleDateString() : ''}
+                                                </p>
+                                            </div>
+                                            <div className="flex items-center gap-1.5 flex-shrink-0">
+                                                <button
+                                                    onClick={() => restoreTask(task.id)}
+                                                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-orange-500/15 hover:bg-orange-500/25 text-orange-400 text-[10px] font-bold uppercase tracking-wider transition-colors"
+                                                >
+                                                    <RotateCcw size={11} />
+                                                    Restore
+                                                </button>
+                                                <button
+                                                    onClick={() => permanentlyDeleteTask(task.id)}
+                                                    className="p-1.5 rounded-lg text-zinc-600 hover:text-red-400 hover:bg-red-500/10 transition-colors"
+                                                    title="Delete permanently"
+                                                >
+                                                    <Trash2 size={13} />
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ))
+                                )}
+                            </div>
+                        </motion.div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
         </DndContext>
     )
 }

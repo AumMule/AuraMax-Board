@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
     Play, Pause, RotateCcw, Target, Coffee, Moon,
@@ -6,22 +6,8 @@ import {
     ChevronDown, Trash2, Maximize2, Minimize2
 } from 'lucide-react';
 import { cn } from '../lib/utils';
-
-type TimerMode = 'pomodoro' | 'shortBreak' | 'longBreak' | 'custom' | 'stopwatch';
-
-const DURATIONS: Record<string, number> = {
-    pomodoro: 25 * 60,
-    shortBreak: 5 * 60,
-    longBreak: 15 * 60,
-};
-
-type Session = {
-    id: string;
-    type: TimerMode;
-    startTime: number;
-    duration: number;
-    completed: boolean;
-};
+import type { TimerMode } from '../types/focus';
+import { useFocusTimer } from '../hooks/useFocusTimer';
 
 /* ─── Audio ─── */
 const playChimeSound = () => {
@@ -65,27 +51,33 @@ const TimerRing = ({ progress, isRunning, mode, size = 240 }: {
     );
 };
 
-/* ─── Inline task type ─── */
-type OrbitTask = { id: string; title: string; urgency: number; checklists?: { completed: boolean }[]; statusChangedAt: number };
-
 const FocusTimer = () => {
-    const [mode, setMode] = useState<TimerMode>('pomodoro');
-    const [timeLeft, setTimeLeft] = useState(DURATIONS.pomodoro);
-    const [totalDur, setTotalDur] = useState(DURATIONS.pomodoro);
-    const [isRunning, setIsRunning] = useState(false);
     const [sound, setSound] = useState(true);
     const [isEditing, setIsEditing] = useState(false);
     const [editInput, setEditInput] = useState('');
     const [showHistory, setShowHistory] = useState(false);
-    const [pomCount, setPomCount] = useState(0);
     const [isFull, setIsFull] = useState(false);
-    const sessionRef = useRef<number | null>(null);
 
-    const [sessions, setSessions] = useState<Session[]>(() => {
-        try { return JSON.parse(localStorage.getItem('focus-sessions') || '[]'); } catch { return []; }
-    });
+    const onCompleteChime = useCallback(() => {
+        if (sound) playChimeSound();
+    }, [sound]);
 
-    const saveSessions = (s: Session[]) => { setSessions(s); localStorage.setItem('focus-sessions', JSON.stringify(s)); };
+    const {
+        mode,
+        isRunning,
+        timeLeft,
+        totalDur,
+        pomCount,
+        sessions,
+        orbitTasks,
+        saveSessions,
+        toggleTimer,
+        resetTimer,
+        switchMode,
+        adjustTime,
+        setCustomDuration,
+        applyPreset,
+    } = useFocusTimer(onCompleteChime);
 
     /* ── Today stats ── */
     const todayStart = useMemo(() => new Date().setHours(0, 0, 0, 0), []);
@@ -96,42 +88,6 @@ const FocusTimer = () => {
     const focusHrs = Math.floor(todaySecs / 3600);
     const focusMins = Math.floor((todaySecs % 3600) / 60);
 
-    /* ── Orbit tasks (for fullscreen) ── */
-    const orbitTasks = useMemo<OrbitTask[]>(() => {
-        try { return (JSON.parse(localStorage.getItem('kanban-tasks') || '[]') as OrbitTask[]).filter(t => (t as any).status === 'doing'); }
-        catch { return []; }
-    }, [isRunning]);
-
-    /* ── Mount: restore state ── */
-    useEffect(() => {
-        const savedMode = localStorage.getItem('timer-mode') as TimerMode | null;
-        const savedRun = localStorage.getItem('timer-running') === 'true';
-        const endTime = localStorage.getItem('timer-end-time');
-        const startTime = localStorage.getItem('timer-start-time');
-        const savedCount = localStorage.getItem('pomodoro-count');
-        if (savedCount) setPomCount(parseInt(savedCount));
-        if (savedMode) setMode(savedMode);
-        if (savedRun) {
-            if (savedMode === 'stopwatch' && startTime) {
-                const e = Math.floor((Date.now() - parseInt(startTime)) / 1000);
-                setTimeLeft(e); setTotalDur(e || 1); setIsRunning(true);
-                sessionRef.current = parseInt(startTime);
-            } else if (endTime) {
-                const rem = Math.round((parseInt(endTime) - Date.now()) / 1000);
-                const dur = savedMode && DURATIONS[savedMode] ? DURATIONS[savedMode] : 25 * 60;
-                setTotalDur(dur);
-                if (rem > 0) { setTimeLeft(rem); setIsRunning(true); sessionRef.current = startTime ? parseInt(startTime) : Date.now() - (dur - rem) * 1000; }
-                else setTimeLeft(0);
-            }
-        } else {
-            const sl = localStorage.getItem('timer-time-left');
-            const dur = savedMode && DURATIONS[savedMode] ? DURATIONS[savedMode] : 25 * 60;
-            if (savedMode === 'stopwatch') setTimeLeft(sl ? parseInt(sl) : 0);
-            else if (savedMode === 'custom' && sl) { setTimeLeft(parseInt(sl)); setTotalDur(parseInt(sl)); }
-            else { setTimeLeft(dur); setTotalDur(dur); }
-        }
-    }, []); // eslint-disable-line
-
     /* ── ESC ── */
     useEffect(() => {
         const fn = (e: KeyboardEvent) => { if (e.key === 'Escape') setIsFull(false); };
@@ -139,95 +95,13 @@ const FocusTimer = () => {
         return () => window.removeEventListener('keydown', fn);
     }, []);
 
-    /* ── Add session ── */
-    const addSession = useCallback((m: TimerMode, start: number, dur: number, completed: boolean) => {
-        const s: Session = { id: crypto.randomUUID(), type: m, startTime: start, duration: Math.max(dur, 0), completed };
-        if (s.duration >= 30) setSessions(prev => { const u = [...prev, s]; localStorage.setItem('focus-sessions', JSON.stringify(u)); return u; });
-    }, []);
-
-    /* ── Complete ── */
-    const handleComplete = useCallback(() => {
-        setIsRunning(false);
-        localStorage.setItem('timer-running', 'false');
-        localStorage.removeItem('timer-end-time');
-        if (sound) playChimeSound();
-        if (sessionRef.current) addSession(mode, sessionRef.current, totalDur, true);
-        if (mode === 'pomodoro') { const n = pomCount + 1; setPomCount(n); localStorage.setItem('pomodoro-count', n.toString()); }
-        sessionRef.current = null;
-    }, [mode, sound, addSession, totalDur, pomCount]);
-
-    /* ── Tick ── */
-    useEffect(() => {
-        if (!isRunning) return;
-        const iv = setInterval(() => {
-            setTimeLeft(prev => {
-                if (mode === 'stopwatch') { const n = prev + 1; localStorage.setItem('timer-time-left', n.toString()); return n; }
-                const n = prev - 1;
-                localStorage.setItem('timer-time-left', n.toString());
-                if (n <= 0) { handleComplete(); return 0; }
-                return n;
-            });
-        }, 1000);
-        return () => clearInterval(iv);
-    }, [isRunning, mode, handleComplete]);
-
-    /* ── Toggle ── */
-    const toggleTimer = () => {
-        if (isRunning) {
-            setIsRunning(false); localStorage.setItem('timer-running', 'false');
-            if (mode === 'stopwatch' && sessionRef.current) { addSession('stopwatch', sessionRef.current, timeLeft, false); sessionRef.current = null; }
-        } else {
-            const start = Date.now(); sessionRef.current = start;
-            if (mode === 'stopwatch') {
-                const off = timeLeft > 0 ? Date.now() - timeLeft * 1000 : Date.now();
-                localStorage.setItem('timer-start-time', off.toString());
-            } else {
-                const dur = timeLeft > 0 ? timeLeft : totalDur;
-                localStorage.setItem('timer-duration-setting', dur.toString());
-                localStorage.setItem('timer-start-time', start.toString());
-                localStorage.setItem('timer-end-time', (start + dur * 1000).toString());
-            }
-            setIsRunning(true); localStorage.setItem('timer-running', 'true');
-        }
-    };
-
-    /* ── Reset ── */
-    const resetTimer = () => {
-        setIsRunning(false);
-        const dur = mode === 'stopwatch' ? 0 : (DURATIONS[mode] ?? totalDur);
-        setTimeLeft(dur); sessionRef.current = null;
-        localStorage.setItem('timer-running', 'false'); localStorage.setItem('timer-time-left', dur.toString());
-        localStorage.removeItem('timer-end-time'); localStorage.removeItem('timer-duration-setting');
-        localStorage.removeItem('timer-start-time');
-    };
-
-    /* ── Switch mode ── */
-    const switchMode = (m: TimerMode) => {
-        if (isRunning && !confirm('Timer is running. Switch mode?')) return;
-        setMode(m); setIsRunning(false);
-        localStorage.setItem('timer-mode', m); localStorage.setItem('timer-running', 'false');
-        sessionRef.current = null;
-        const dur = m === 'stopwatch' ? 0 : (DURATIONS[m] ?? 25 * 60);
-        setTimeLeft(dur); setTotalDur(dur || 1);
-        localStorage.setItem('timer-time-left', dur.toString());
-        localStorage.removeItem('timer-end-time');
-    };
-
-    /* ── Adjust ── */
-    const adjustTime = (deltaMins: number) => {
-        if (isRunning) return;
-        const nd = Math.max(60, timeLeft + deltaMins * 60);
-        setTimeLeft(nd); setTotalDur(nd); setMode('custom');
-        localStorage.setItem('timer-mode', 'custom'); localStorage.setItem('timer-time-left', nd.toString());
-    };
-
     /* ── Edit submit ── */
     const handleEditSubmit = () => {
-        const parts = editInput.split(':').map(p => parseInt(p.trim()));
+        const parts = editInput.split(':').map(p => parseInt(p.trim(), 10));
         let secs = 0;
         if (parts.length === 2) secs = (parts[0] || 0) * 60 + (parts[1] || 0);
         else if (parts.length === 1 && !isNaN(parts[0])) secs = parts[0] * 60;
-        if (secs > 0) { setTimeLeft(secs); setTotalDur(secs); setMode('custom'); localStorage.setItem('timer-mode', 'custom'); localStorage.setItem('timer-time-left', secs.toString()); }
+        if (secs > 0) setCustomDuration(secs);
         setIsEditing(false); setEditInput('');
     };
 
@@ -494,12 +368,7 @@ const FocusTimer = () => {
                         {/* ── Quick presets — horizontal scroll on mobile ── */}
                         <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
                             {[15, 25, 45, 60, 90].map(p => (
-                                <button key={p} onClick={() => {
-                                    if (isRunning && !confirm('Reset timer?')) return;
-                                    const s = p * 60; setMode('custom'); setTimeLeft(s); setTotalDur(s); setIsRunning(false);
-                                    localStorage.setItem('timer-mode', 'custom'); localStorage.setItem('timer-time-left', s.toString());
-                                    sessionRef.current = null;
-                                }} className="flex-shrink-0 px-3 py-1.5 text-[9px] font-black uppercase rounded-xl bg-white/[0.03] text-zinc-600 border border-white/[0.05] hover:bg-white/[0.06] hover:text-zinc-300 hover:border-white/10 transition-all">
+                                <button key={p} onClick={() => applyPreset(p)} className="flex-shrink-0 px-3 py-1.5 text-[9px] font-black uppercase rounded-xl bg-white/[0.03] text-zinc-600 border border-white/[0.05] hover:bg-white/[0.06] hover:text-zinc-300 hover:border-white/10 transition-all">
                                     {p}m
                                 </button>
                             ))}
@@ -628,12 +497,7 @@ const FocusTimer = () => {
                         <p className="text-[8px] font-black uppercase tracking-[0.18em] text-zinc-800 mb-2">Quick Presets</p>
                         <div className="flex flex-wrap gap-1.5">
                             {[15, 25, 45, 60, 90].map(p => (
-                                <button key={p} onClick={() => {
-                                    if (isRunning && !confirm('Reset timer?')) return;
-                                    const s = p * 60; setMode('custom'); setTimeLeft(s); setTotalDur(s); setIsRunning(false);
-                                    localStorage.setItem('timer-mode', 'custom'); localStorage.setItem('timer-time-left', s.toString());
-                                    sessionRef.current = null;
-                                }} className="px-2.5 py-1.5 text-[8px] font-black uppercase rounded-xl bg-white/[0.03] text-zinc-600 border border-white/[0.05] hover:bg-white/[0.06] hover:text-zinc-300 transition-all">
+                                <button key={p} onClick={() => applyPreset(p)} className="px-2.5 py-1.5 text-[8px] font-black uppercase rounded-xl bg-white/[0.03] text-zinc-600 border border-white/[0.05] hover:bg-white/[0.06] hover:text-zinc-300 transition-all">
                                     {p}m
                                 </button>
                             ))}

@@ -1,25 +1,13 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ChevronLeft, ChevronRight, Plus, X, Target,
   CheckCircle2, Circle, Flame, Trash2, Edit3, Check, Flag,
   Upload, Copy, CheckCheck, Sparkles, Link2
 } from 'lucide-react';
-import type { Task } from '../type/task';
-
-type GoalStatus = 'active' | 'done' | 'overdue';
-
-interface Goal {
-  id: string;
-  title: string;
-  description?: string;
-  referenceLink?: string;
-  dateKey: string; // 'YYYY-MM-DD'
-  color: string;
-  status: GoalStatus;
-  createdAt: number;
-  milestones: { id: string; text: string; done: boolean }[];
-}
+import type { Goal } from '../types/goal';
+import { useGoals } from '../hooks/useGoals';
+import { useTasks } from '../hooks/useTasks';
 
 const COLORS = [
   '#f97316', '#a855f7', '#06b6d4', '#10b981', '#f43f5e', '#eab308', '#3b82f6'
@@ -27,11 +15,6 @@ const COLORS = [
 
 const toKey = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-
-const loadGoals = (): Goal[] => {
-  try { return JSON.parse(localStorage.getItem('nexus-goals') || '[]'); } catch { return []; }
-};
-const saveGoals = (g: Goal[]) => localStorage.setItem('nexus-goals', JSON.stringify(g));
 
 const COLOR_MAP: Record<string, string> = {
   orange: '#f97316', purple: '#a855f7', cyan: '#06b6d4',
@@ -66,10 +49,6 @@ Rules:
 Here is my study plan:
 [PASTE YOUR PLAN HERE]`;
 
-const loadTasks = (): Task[] => {
-  try { return JSON.parse(localStorage.getItem('kanban-tasks') || '[]'); } catch { return []; }
-};
-
 export default function GoalsCalendar() {
   const today = new Date();
   const [showImport, setShowImport] = useState(false);
@@ -77,8 +56,8 @@ export default function GoalsCalendar() {
   const [importResult, setImportResult] = useState<{ added: number; error?: string } | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [viewDate, setViewDate] = useState(new Date(today.getFullYear(), today.getMonth(), 1));
-  const [goals, setGoals] = useState<Goal[]>(loadGoals);
-  const [tasks, setTasks] = useState<Task[]>(loadTasks);
+  const { goals, setGoals } = useGoals();
+  const { tasks, toggleCalendarTaskChecklistItem } = useTasks({ enableMidnightArchive: false });
   const [selectedKey, setSelectedKey] = useState<string | null>(toKey(today));
   const [showForm, setShowForm] = useState(false);
   const [editGoal, setEditGoal] = useState<Goal | null>(null);
@@ -177,13 +156,6 @@ export default function GoalsCalendar() {
     setTimeout(() => { setShowImport(false); setImportResult(null); }, 1800);
   };
 
-  useEffect(() => { saveGoals(goals); }, [goals]);
-  useEffect(() => {
-    const onStorage = () => setTasks(loadTasks());
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, []);
-
   const year = viewDate.getFullYear();
   const month = viewDate.getMonth();
   const firstDay = new Date(year, month, 1).getDay();
@@ -194,7 +166,7 @@ export default function GoalsCalendar() {
 
   const goalsForKey = (key: string) => goals.filter(g => g.dateKey === key);
   const tasksForKey = (key: string) => tasks.filter(t => {
-    if (!t.dueDate) return false;
+    if (t.archivedAt || !t.dueDate) return false;
     return toKey(new Date(t.dueDate)) === key;
   });
 
@@ -272,29 +244,7 @@ export default function GoalsCalendar() {
     return g;
   }));
 
-  const saveTasks = (t: Task[]) => {
-    localStorage.setItem('kanban-tasks', JSON.stringify(t));
-    window.dispatchEvent(new Event('storage'));
-  };
-
-  const toggleTaskChecklistItem = (taskId: string, itemId: string) => {
-    const updatedTasks = tasks.map(t => {
-      if (t.id === taskId) {
-        const updatedChecklist = t.checklists.map(item =>
-          item.id === itemId ? { ...item, completed: !item.completed } : item
-        );
-        const allCompleted = updatedChecklist.length > 0 && updatedChecklist.every(item => item.completed);
-        return {
-          ...t,
-          checklists: updatedChecklist,
-          status: allCompleted ? 'done' as const : t.status === 'done' ? 'todo' as const : t.status
-        };
-      }
-      return t;
-    });
-    setTasks(updatedTasks);
-    saveTasks(updatedTasks);
-  };
+  const toggleTaskChecklistItem = toggleCalendarTaskChecklistItem;
 
   const addMilestone = () => {
     if (!form.milestone.trim()) return;
