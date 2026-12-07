@@ -27,6 +27,9 @@ const Board = () => {
         clearDoneTasks,
         restoreTask,
         permanentlyDeleteTask,
+        isLoading,
+        error,
+        retry,
     } = useTasks({ enableMidnightArchive: true });
 
     const [activeId, setActiveId] = useState<string | null>(null);
@@ -463,6 +466,31 @@ const Board = () => {
                             </div>
                         </div>
                     </div>
+
+                    {(isLoading || error) && (
+                        <div className="px-5 pt-3 flex-shrink-0">
+                            <div className={cn(
+                                "flex items-center justify-between gap-3 px-4 py-2 rounded-xl border text-xs",
+                                error
+                                    ? "bg-red-500/10 border-red-500/20 text-red-300"
+                                    : "bg-white/[0.03] border-white/[0.06] text-zinc-400"
+                            )}>
+                                <span className="flex items-center gap-2">
+                                    <AlertCircle size={14} className={error ? "text-red-400" : "text-orange-400"} />
+                                    {error ? error : "Syncing tasks with server..."}
+                                </span>
+                                {error && (
+                                    <button
+                                        type="button"
+                                        onClick={retry}
+                                        className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-white font-semibold transition-colors"
+                                    >
+                                        Retry
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    )}
 
                     <div className="flex flex-1 gap-5 overflow-x-auto overflow-y-hidden px-5 pb-5 pt-4 min-h-0 board-scroll">
                         <AnimatePresence mode='popLayout'>

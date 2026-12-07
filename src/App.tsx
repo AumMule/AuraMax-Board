@@ -7,11 +7,14 @@ import GoalsCalendar from './components/GoalsCalendar'
 import FocusTimer from './components/FocusTimer'
 import Analytics from './components/Analytics'
 import { userRepository } from './services/repositories'
+import { useAuth } from './context/AuthContext'
 
 import CustomCursor from './components/CustomCursor';
 
 const App = () => {
-  const [username] = useState(() => userRepository.getUsername());
+  const { user } = useAuth();
+  const [localUsername] = useState(() => userRepository.getUsername());
+  const username = user?.username ?? localUsername;
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [activeTab, setActiveTab] = useState("Board");
 
